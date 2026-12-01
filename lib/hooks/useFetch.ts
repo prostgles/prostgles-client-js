@@ -4,8 +4,8 @@ const { useEffect, useState } = reactImports;
 import { useDeepCompareMemoize } from "./useEffectDeep";
 import type { DataFetchHookResult } from "./useSync";
 
-export const useFetch = (
-  fetchFunc: (...args: any) => Promise<any>,
+export const useFetch = <T>(
+  fetchFunc: (...args: any) => Promise<T>,
   args: any[] = [],
   hookOptions?: HookOptions,
 ) => {
@@ -34,5 +34,5 @@ export const useFetch = (
   }, [request]);
   const { data, error, isLoading } =
     result?.request === request ? result.value : defaultLoadingResult;
-  return { data, error, isLoading };
+  return { data: data as T, error, isLoading };
 };
