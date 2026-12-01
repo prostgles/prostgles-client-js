@@ -17,6 +17,7 @@ import { useSync } from "./hooks/useSync";
 import {
   type AnyFunction,
   type DBHandlerClient,
+  type HookOptions,
   type InitOptions,
   type TableHandlerClient,
 } from "./prostgles";
@@ -39,6 +40,7 @@ type Args = {
   subscriptionHandler: ReturnType<typeof getSubscriptionHandler>;
 };
 
+type TableCommand = ReturnType<typeof getAllowedTableMethods>[number];
 const prefix = CHANNELS._preffix;
 
 export const getDB = <DBSchema = void>({
@@ -71,9 +73,8 @@ export const getDB = <DBSchema = void>({
   const schemaClone = quickClone(tableSchema) ?? [];
   schemaClone.forEach(({ name: tableName, publishInfo, columns }) => {
     const allowedCommands = getAllowedTableMethods({ publishInfo });
-    db[tableName] = {};
-
-    const dboTable = db[tableName] as TableHandlerClient;
+    const dboTable: Partial<TableHandlerClient & Record<TableCommand, unknown>> = {};
+    db[tableName] = dboTable;
     allowedCommands
       .sort(
         (a, b) => Number(includes(subscribeCommands, a)) - Number(includes(subscribeCommands, b)),
@@ -183,11 +184,11 @@ export const getDB = <DBSchema = void>({
             };
           }
         } else {
-          const method = async function (param1, param2, param3) {
-            if (command === "getColumns" && !param1 && !param2 && !param3) {
-              const columns = tableSchema?.find((t) => t.name === tableName)?.columns;
-              if (columns) return columns;
-            }
+          const request = async <Result>(
+            param1?: unknown,
+            param2?: unknown,
+            param3?: AnyObject,
+          ) => {
             await onDebug?.({
               type: "table",
               command: command as any,
@@ -208,7 +209,7 @@ export const getDB = <DBSchema = void>({
               };
               abortSignal.addEventListener("abort", abortHandler, { once: true });
             }
-            return sendSocketRequest(socket, prefix, {
+            return sendSocketRequest<Result>(socket, prefix, {
               tableName,
               command,
               param1,
@@ -216,22 +217,39 @@ export const getDB = <DBSchema = void>({
               param3: { ...param3, abortSignalId },
             });
           };
-          dboTable[command] = method;
-
-          const reactHookName =
-            command === "findOne" ? "useFindOne"
-            : command === "find" ? "useFind"
-            : command === "count" ? "useCount"
-            : command === "size" ? "useSize"
-            : undefined;
-          if (reactHookName) {
-            dboTable[reactHookName] = (param1, param2, hookOptions) =>
-              // eslint-disable-next-line react-hooks/rules-of-hooks
-              useFetch(method, [param1, param2], hookOptions);
+          if (command === "getColumns") {
+            dboTable[command] = async (lang, params, param3?: AnyObject) => {
+              if (!lang && !params && !param3) {
+                const columns = tableSchema?.find((t) => t.name === tableName)?.columns;
+                if (columns) return columns;
+              }
+              return request(lang, params, param3);
+            };
+          } else {
+            dboTable[command] = request;
           }
         }
       });
+    const { find, findOne, count, size } = dboTable;
+    if (find) {
+      const useFind = createFetchHook(find);
+      dboTable.useFind = useFind;
+    }
+    if (findOne) {
+      const useFindOne = createFetchHook(findOne);
+      dboTable.useFindOne = useFindOne;
+    }
+    if (count) dboTable.useCount = createFetchHook(count);
+    if (size) dboTable.useSize = createFetchHook(size);
   });
 
   return { db: db as Partial<DBHandlerClient<DBSchema>> };
+};
+
+const createFetchHook = <Filter, Params, Result>(
+  method: (filter?: Filter, params?: Params) => Promise<Result>,
+) => {
+  const useTableFetch = (filter?: Filter, params?: Params, hookOptions?: HookOptions) =>
+    useFetch(method, [filter, params], hookOptions);
+  return useTableFetch;
 };
