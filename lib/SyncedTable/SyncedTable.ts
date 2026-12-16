@@ -190,7 +190,7 @@ export type SyncedTableOptions = {
 
 export type DbTableSync = {
   unsync: () => void;
-  syncData: (data?: AnyObject[], deleted?: AnyObject[], cb?: (err?: any) => void) => void;
+  syncData: (data?: AnyObject[]) => Promise<void>;
 };
 
 export const mergeDeep = (
@@ -199,16 +199,14 @@ export const mergeDeep = (
 ) => {
   const target = _target ? quickClone(_target) : _target;
   const source = _source ? quickClone(_source) : _source;
-  const output = isObject(target) ? { ...target } : {};
+  const output = { ...target, ...source };
   if (isObject(target) && isObject(source)) {
     Object.keys(source).forEach((sourceKey) => {
       const sourceValue = source[sourceKey];
-      const targetValue = target[sourceKey];
+      const targetValue = Object.hasOwn(target, sourceKey) ? target[sourceKey] : undefined;
 
       if (isObject(sourceValue) && isObject(targetValue)) {
         output[sourceKey] = mergeDeep(targetValue, sourceValue);
-      } else {
-        output[sourceKey] = quickClone(sourceValue);
       }
     });
   }
@@ -222,10 +220,10 @@ export const quickClone = <T>(obj: T): T => {
   if (Array.isArray(obj)) {
     return obj.slice(0).map((v) => quickClone(v)) as any;
   } else if (isObject(obj)) {
-    const result = {} as any;
-    getKeys(obj).map((k) => {
-      result[k] = quickClone(obj[k]) as any;
-    });
+    const result = { ...obj };
+    for (const key of getKeys(obj)) {
+      result[key] = quickClone(obj[key]);
+    }
     return result;
   }
 

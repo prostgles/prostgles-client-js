@@ -23,8 +23,9 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
 
   const store = createSyncDataStore({ ...stateUtils._syncInfo, ...options });
 
-  const onError = (err) => {
+  const onError = (err: unknown) => {
     console.error("Sync internal error: ", err);
+    subscriptionManager.notifyError(err);
   };
 
   const onSyncRequest: ClientSyncHandles["onSyncRequest"] = (syncBatchParams) => {
@@ -54,7 +55,8 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
     // if(this.getDeleted().length){
     //     await this.syncDeleted();
     // }
-    const data = store.getBatch(syncBatchParams);
+    const batch = store.getBatch(syncBatchParams);
+    const data = stateUtils.canWrite ? batch : batch.map(store.getRowSyncObj);
     await onDebug({ command: "onPullRequest", data: { syncBatchParams, data } });
     return { data, success: true as const };
   };
@@ -65,14 +67,10 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
     } else if (onUpdatesParams.state === "synced") {
       if (onUpdatesParams.isSynced && !state.isSynced) {
         state.isSynced = onUpdatesParams.isSynced;
-        const items = store.getItems().map((d) => ({ ...d }));
-        store.setItems([]);
-        const updateItems = items.map((d) => ({
-          idObj: store.getIdObj(d),
-          delta: { ...d },
-        }));
-        await upsert(updateItems, true);
-        if (!updateItems.length) {
+        const items = store.getItems();
+        if (items.length) {
+          await subscriptionManager.notifyWal.addData(items.map((current) => ({ current })));
+        } else {
           subscriptionManager.notifyCurrentData();
         }
       }
@@ -109,12 +107,17 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
           };
         }
       },
-      onSend: async (data, walData) => {
+      onSend: async (data) => {
         await reattaching;
-        if (state.error || wal !== nextWal) return;
-        const _data = walData.map((d) => d.current);
-        if (!_data.length) return [];
-        return dbSync.syncData(data);
+        if (state.error || wal !== nextWal || !data.length) {
+          return;
+        }
+        try {
+          await dbSync.syncData(data);
+        } catch (error) {
+          subscriptionManager.notifyError(error);
+          throw error;
+        }
       },
       onSendEnd: () => {
         if (isWindowDefined && wal === nextWal) window.onbeforeunload = null;
@@ -132,7 +135,7 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
    */
   const upsert = async (items: ItemUpdate[], from_server = false): Promise<void> => {
     if (state.error) throw state.error;
-    const { synced_field } = stateUtils;
+    const { synced_field, canWrite } = stateUtils;
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if ((!items || !items.length) && !from_server) throw "No data provided for upsert";
 
@@ -171,7 +174,7 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
         /* Add synced if local update */
         /** Will need to check client clock shift */
         if (!from_server) {
-          delta[synced_field] = Date.now();
+          delta = { ...delta, [synced_field]: Date.now() };
         }
 
         let newItem = { ...oldItem, ...delta, ...idObj };
@@ -193,13 +196,13 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
           status = "inserted";
         }
 
-        store.setItem(newItem);
+        store.setItem(newItem, { localOnly: !from_server && !canWrite });
 
         // if(!status) throw "changeInfo status missing"
         const changeInfo: ItemUpdated = { idObj, delta, oldItem, newItem, status, from_server };
 
         /* IF Local updates then Keep any existing oldItem to revert to the earliest working item */
-        if (!from_server) {
+        if (!from_server && canWrite) {
           walItems.push({
             initial: oldItem,
             current: { ...newItem },
@@ -225,7 +228,7 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
     );
 
     /* Push to server */
-    if (!from_server && walItems.length) {
+    if (walItems.length) {
       wal.addData(walItems);
     }
   };
@@ -242,7 +245,9 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
     dbSync.unsync();
     try {
       const nextStateUtils = createSyncStateUtils(socket, { ...options, ...schema });
-      const syncConfigChanged = !isEqual(stateUtils._syncInfo, nextStateUtils._syncInfo);
+      const syncConfigChanged =
+        stateUtils.canWrite !== nextStateUtils.canWrite ||
+        !isEqual(stateUtils._syncInfo, nextStateUtils._syncInfo);
       const syncFieldsChanged =
         !isEqual(stateUtils.id_fields, nextStateUtils.id_fields) ||
         stateUtils.synced_field !== nextStateUtils.synced_field;
@@ -251,7 +256,8 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
       Object.assign(stateUtils, nextStateUtils, { state });
       if (schemaChanged || state.error) {
         if (syncConfigChanged || state.error) {
-          const pendingItems = !syncFieldsChanged && !state.error ? wal.getPendingItems() : [];
+          const pendingItems =
+            stateUtils.canWrite && !syncFieldsChanged && !state.error ? wal.getPendingItems() : [];
           clearTimeout(wal.isSendingTimeout);
           clearTimeout(wal.willDeleteHistory);
           wal = createWal();
@@ -291,12 +297,7 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
   };
 
   store.setItems(dbSync.syncInfo.data);
-  /** TODO */
-  // if (!dbSync.syncInfo.isSynced) {
-  dbSync.syncData();
-  // } else {
-  //   state.isSynced = true;
-  // }
+  void dbSync.syncData().catch(onError);
 
   return { sync: subscriptionManager.sync, syncOne: subscriptionManager.syncOne, reAttach };
 };

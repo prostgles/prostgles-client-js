@@ -70,12 +70,17 @@ export const createSyncStateUtils = (socket: Socket, options: SyncedTableOptions
 
     const syncData: DbTableSync["syncData"] = async (data) => {
       const { c_count, c_fr, c_lr } = await handles.onSyncRequest({});
-      if (!attached) return;
-      handlers.ClientSyncRequest(
+      if (!attached) {
+        return;
+      }
+      const response = await handlers.ClientSyncRequest(
         data && c_fr && c_lr ?
           { state: "syncing-data", c_count, c_fr, c_lr, data }
         : { state: "syncing", c_count, c_fr, c_lr },
       );
+      if (!response.success) {
+        throw response.err ?? response;
+      }
     };
     const unsync = () => {
       attached = false;
@@ -100,5 +105,6 @@ export const createSyncStateUtils = (socket: Socket, options: SyncedTableOptions
     filter,
     select,
     tableHandler,
+    canWrite: Boolean(tableHandler.insert || tableHandler.update),
   };
 };

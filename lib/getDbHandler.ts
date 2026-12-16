@@ -68,7 +68,7 @@ export const getDB = <DBSchema = void>({
   };
   const subscribeCommands = ["subscribe", "subscribeOne"] as const;
 
-  const db: Partial<DBHandlerClient> = {};
+  const db: Partial<DBHandlerClient> = Object.create(null);
 
   const schemaClone = quickClone(tableSchema) ?? [];
   schemaClone.forEach(({ name: tableName, publishInfo, columns }) => {

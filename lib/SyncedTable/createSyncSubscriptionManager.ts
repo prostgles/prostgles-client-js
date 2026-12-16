@@ -116,7 +116,10 @@ export const createSyncSubscriptionManager = (
   const _delete = async (item: AnyObject, from_server = false) => {
     if (state.error) throw state.error;
     const idObj = store.getIdObj(store.getItem(item) ?? item);
-    store.setItem(idObj, true, true);
+    store.setItem(idObj, {
+      localOnly: !from_server && !stateUtils.tableHandler.delete,
+      remove: true,
+    });
     if (!from_server) {
       await stateUtils.tableHandler.delete?.(idObj);
     }

@@ -1,9 +1,11 @@
 import {
   getKeys,
+  getSyncRowKey,
   isDefined,
   isEmpty,
   isEqual,
   isObject,
+  pickKeys,
   type AnyObject,
   type SyncBatchParams,
 } from "prostgles-types";
@@ -18,37 +20,24 @@ export const createSyncDataStore = ({
 }: Pick<SyncInfo, "id_fields" | "synced_field"> &
   Pick<SyncedTableOptions, "filter" | "columns">) => {
   const itemsMap = new Map<string, AnyObject>();
+  let serverItems: Map<string, AnyObject> | undefined;
 
-  const idFieldsSorted = id_fields.sort();
+  const idFieldsSorted = [...id_fields].sort();
   const syncFieldSorted = [synced_field, ...id_fields].sort();
 
-  const getIdStr = (d: AnyObject) => {
-    return idFieldsSorted.map((key) => `${d[key] || ""}`).join(".");
-  };
-  const getIdObj = (d: AnyObject) => {
-    const res: AnyObject = {};
-    idFieldsSorted.map((key) => {
-      res[key] = d[key];
-    });
-    return res;
-  };
-  const getRowSyncObj = (d: AnyObject) => {
-    const res: AnyObject = {};
-    syncFieldSorted.map((key) => {
-      res[key] = d[key];
-    });
-    return res;
-  };
+  const getIdStr = (d: AnyObject) => getSyncRowKey(d, idFieldsSorted);
+  const getIdObj = (d: AnyObject) => pickKeys(d, idFieldsSorted, false);
+  const getRowSyncObj = (d: AnyObject) => pickKeys(d, syncFieldSorted, false);
 
   /**
    * Returns the current data ordered by synced_field ASC and matching the main filter;
    */
-  const getItems = <T extends AnyObject = AnyObject>(): T[] => {
+  const getItems = <T extends AnyObject = AnyObject>(source = itemsMap): T[] => {
     let items: T[] = [];
 
-    items = Array.from(itemsMap.values()).map((d) => ({ ...(d as T) }));
+    items = Array.from(source.values()).map((d) => ({ ...(d as T) }));
 
-    const syncFields = [synced_field, ...id_fields.sort()];
+    const syncFields = [synced_field, ...idFieldsSorted];
     items = items
       .filter((d) => {
         return !filter || !getKeys(filter).find((key) => d[key] !== filter![key]);
@@ -70,7 +59,7 @@ export const createSyncDataStore = ({
   const getBatch = (
     { from_synced, to_synced, offset, limit }: SyncBatchParams = { offset: 0, limit: undefined },
   ) => {
-    const items = getItems();
+    const items = getItems(serverItems ?? itemsMap);
     let res = items
       .map((c) => ({ ...c }))
       .filter(
@@ -84,20 +73,29 @@ export const createSyncDataStore = ({
     }
     return res;
   };
-  const setItem = (_item: AnyObject, isFullData = false, deleteItem = false) => {
-    const item = quickClone(_item);
-
-    const id = getIdStr(item);
-    if (deleteItem) {
-      itemsMap.delete(id);
-    } else {
-      const existing = itemsMap.get(id) ?? {};
-      itemsMap.set(id, isFullData ? { ...item } : { ...existing, ...item });
+  const setItem = (
+    row: AnyObject,
+    { localOnly, remove }: { localOnly: boolean; remove?: boolean },
+  ) => {
+    const id = getIdStr(row);
+    if (localOnly) {
+      /* Keep the server's snapshot for sync requests, including its original timestamps. */
+      serverItems ??= new Map(itemsMap);
+    }
+    const item = remove ? undefined : quickClone(row);
+    const targets = !localOnly && serverItems ? [itemsMap, serverItems] : [itemsMap];
+    for (const items of targets) {
+      if (item) {
+        items.set(id, item);
+      } else {
+        items.delete(id);
+      }
     }
   };
   const setItems = (_items: AnyObject[]): void => {
     const items = quickClone(_items);
     itemsMap.clear();
+    serverItems = undefined;
     items.forEach((item) => {
       const id = getIdStr(item);
       itemsMap.set(id, { ...item });
@@ -106,7 +104,7 @@ export const createSyncDataStore = ({
 
   const getItem = <T = AnyObject>(idObj: Partial<T>): T | undefined => {
     const matchedItem = (
-      id_fields.every((field) => field in idObj) ?
+      id_fields.every((field) => Object.hasOwn(idObj, field)) ?
         itemsMap.get(getIdStr(idObj))
       : Array.from(itemsMap.values()).find((item) =>
           Object.entries(idObj).every(([field, value]) => item[field] === value),
@@ -133,7 +131,7 @@ export const createSyncDataStore = ({
       Object.entries({ ...n })
         .filter(([k]) => !id_fields.includes(k))
         .map(([k, v]) => {
-          if (!isEqual(v, o[k])) {
+          if (!Object.hasOwn(o, k) || !isEqual(v, o[k])) {
             const vClone =
               isObject(v) ? { ...v }
               : Array.isArray(v) ? v.slice(0)
@@ -152,7 +150,7 @@ export const createSyncDataStore = ({
     );
   };
   const matchesIdObj = (a: AnyObject | undefined, b: AnyObject | undefined) => {
-    return Boolean(a && b && !id_fields.sort().find((k) => a[k] !== b[k]));
+    return Boolean(a && b && idFieldsSorted.every((key) => a[key] === b[key]));
   };
 
   return {
