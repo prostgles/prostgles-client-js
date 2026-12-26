@@ -13,13 +13,13 @@ import type {
   SelectReturnType,
   ServerFunctionHandler,
   SubscribeParams,
+  SyncTableInfo,
   TableHandler,
   UserLike,
 } from "prostgles-types";
 
 import { CHANNELS, asName, isEqual, omitKeys } from "prostgles-types";
 
-import type { SyncTableInfo } from "prostgles-types/dist/WAL";
 import type { Socket } from "socket.io-client";
 import { getAuthHandler, type AuthHandler } from "./getAuthHandler";
 import { getDB } from "./getDbHandler";

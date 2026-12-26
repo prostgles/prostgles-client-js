@@ -1,11 +1,12 @@
 import {
   isEmpty,
   isEqual,
+  WAL,
   type ClientSyncHandles,
   type ClientSyncInfo,
   type SyncBatchParams,
+  type WALItem,
 } from "prostgles-types";
-import { WAL, type WALItem } from "prostgles-types/dist/WAL";
 import type { Socket } from "socket.io-client";
 import { createSyncDataStore } from "./createSyncDataStore";
 import { createSyncStateUtils } from "./createSyncStateUtils";

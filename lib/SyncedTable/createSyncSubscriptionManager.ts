@@ -1,5 +1,4 @@
-import type { AnyObject, NormalizedRow, SyncConfig } from "prostgles-types";
-import { WAL } from "prostgles-types/dist/WAL";
+import { WAL, type AnyObject, type NormalizedRow, type SyncConfig } from "prostgles-types";
 import type { createSyncDataStore } from "./createSyncDataStore";
 import type { createSyncStateUtils } from "./createSyncStateUtils";
 import {
