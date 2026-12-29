@@ -150,8 +150,26 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
     const walItems: WALItem[] = [];
     await Promise.all(
       items.map(async (item, i) => {
-        // let d = { ...item.idObj, ...item.delta };
         const oldItem = store.getItem(item.idObj);
+        /* Insert permission alone cannot persist edits to an existing row. */
+        const canWriteItem = oldItem ? Boolean(stateUtils.tableHandler.update) : canWrite;
+        if (
+          from_server &&
+          canWriteItem &&
+          oldItem &&
+          Number(item.delta[synced_field]) < Number(oldItem[synced_field])
+        ) {
+          await onDebug({
+            command: "onUpdates",
+            info: "Ignored older server row",
+            data: {
+              idObj: item.idObj,
+              localVersion: oldItem[synced_field],
+              serverVersion: item.delta[synced_field],
+            },
+          });
+          return;
+        }
         const idObj = store.getIdObj({ ...oldItem, ...item.delta, ...item.idObj });
         let delta = { ...item.delta };
 
@@ -197,13 +215,13 @@ export const createSync = async (socket: Socket, options: Omit<SyncedTableOption
           status = "inserted";
         }
 
-        store.setItem(newItem, { localOnly: !from_server && !canWrite });
+        store.setItem(newItem, { localOnly: !from_server && !canWriteItem });
 
         // if(!status) throw "changeInfo status missing"
         const changeInfo: ItemUpdated = { idObj, delta, oldItem, newItem, status, from_server };
 
         /* IF Local updates then Keep any existing oldItem to revert to the earliest working item */
-        if (!from_server && canWrite) {
+        if (!from_server && canWriteItem) {
           walItems.push({
             initial: oldItem,
             current: { ...newItem },
