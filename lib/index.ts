@@ -1,7 +1,5 @@
 import {
   defineJoin,
-  getActionFunctions,
-  ROW_ACTIONS_COLUMN,
   type UserLike,
   type JobControlBinding,
   type JobControlFunctionMetadata,
@@ -52,5 +50,11 @@ export type { SQLHandler } from "prostgles-types";
 export { defineJoin };
 export type { ClientFunctionHandler, FunctionHandle } from "./getMethods";
 export default prostgles;
-export { getActionFunctions, ROW_ACTIONS_COLUMN };
+export {
+  getRowActions,
+  getRowActionArgs,
+  getJobControls,
+  getActionFunctions,
+  ROW_ACTIONS_COLUMN,
+} from "prostgles-types";
 export type { JobControlBinding, JobControlFunctionMetadata, JobControlOperation };
